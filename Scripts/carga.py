@@ -122,6 +122,18 @@ def leer_archivo_rpm(archivo):
         doble_header=['Ventas', 'Cobertura']
     )
 
+def limpiar_espacios(df):
+    """Quita espacios al inicio y al final, y deja uno solo entre palabras."""
+
+    def limpiar(valor):
+        return " ".join(valor.split()) if isinstance(valor, str) else valor
+
+    df = df.rename(columns=limpiar)
+    for columna in df.columns:
+        if not pd.api.types.is_numeric_dtype(df[columna]):
+            df[columna] = df[columna].map(limpiar)
+    return df
+
 def leer_archivo_materiales_datanest(archivo):
     
     hojas = {
@@ -129,11 +141,12 @@ def leer_archivo_materiales_datanest(archivo):
         'BD-AMB': 'df_so_amb'
     }
 
-    return leer_excel_hojas(
+    resultados = leer_excel_hojas(
         archivo,
         hojas,
         doble_header=['BD-HORZ', 'BD-AMB']
     )
+    return {nombre: limpiar_espacios(df) for nombre, df in resultados.items()}
 
 def leer_archivo_materiales(archivo):
     
@@ -144,7 +157,13 @@ def leer_archivo_materiales(archivo):
         'Region': 'df_region'
     }
 
-    return leer_excel_hojas(
+    resultados = leer_excel_hojas(
         archivo,
         hojas
     )
+    resultados = {nombre: limpiar_espacios(df) for nombre, df in resultados.items()}
+
+    # "TOP, A" -> "TOP,A": el cluster se separa por comas para calcular el COK
+    df_mat = resultados['df_materiales']
+    df_mat['cluster'] = df_mat['cluster'].str.replace(r'\s*,\s*', ',', regex=True)
+    return resultados

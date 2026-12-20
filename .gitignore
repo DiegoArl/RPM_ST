@@ -11,3 +11,4 @@ __pythoncache__/
 .DS_Store
 Thumbs.db
 temp/
+docs/
