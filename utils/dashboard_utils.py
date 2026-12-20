@@ -196,4 +196,7 @@ def tabla_libre(avance, entregado, filas, columna, indicadores, modelo):
             total[n] = general[i].iloc[0]
     for n, f in enumerate(filas):
         total[f] = "Total" if n == 0 else ""
-    return pd.concat([tabla, total[tabla.columns]], ignore_index=True)
+    tabla = pd.concat([tabla, total[tabla.columns]], ignore_index=True)
+    valores = tabla.columns.difference(filas)
+    tabla[valores] = tabla[valores].astype(float)
+    return tabla
