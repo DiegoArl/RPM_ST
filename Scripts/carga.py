@@ -1,5 +1,6 @@
 import pandas as pd
 import re
+from openpyxl.utils import get_column_letter
 
 def leer_archivo(archivo):
     nombre = archivo.name.lower()
@@ -134,6 +135,40 @@ def limpiar_espacios(df):
             df[columna] = df[columna].map(limpiar)
     return df
 
+def _celda(df, columna, indice, filas_encabezado):
+    """Referencia de Excel (p. ej. D15) de una celda leída con leer_excel_hojas."""
+    return f"{get_column_letter(df.columns.get_loc(columna) + 1)}{indice + filas_encabezado + 1}"
+
+def _convertir(df, hoja, columnas, tipo, filas_encabezado, errores):
+    """Convierte columnas a número o fecha. Las celdas que no se pueden convertir
+    se anotan en errores con su ubicación; las vacías quedan vacías."""
+    for columna in columnas:
+        if columna not in df.columns:
+            errores.append(f"Hoja '{hoja}': falta la columna '{columna}'")
+            continue
+        valores = df[columna].replace(r'^\s*$', None, regex=True)
+        if tipo in ('número', 'código'):
+            convertidos = pd.to_numeric(valores, errors='coerce')
+        else:
+            convertidos = pd.to_datetime(valores, errors='coerce', format='ISO8601')
+            texto = valores.map(lambda v: isinstance(v, str))
+            convertidos[texto] = pd.to_datetime(valores[texto], errors='coerce', format='%d/%m/%Y')
+        malos = valores.notna() & convertidos.isna()
+        if tipo == 'código':
+            malos |= convertidos.notna() & (convertidos % 1 != 0)
+            convertidos = convertidos.where(~malos).astype('Int64')
+        esperado = {'número': 'un número', 'código': 'un código numérico', 'fecha': 'una fecha'}[tipo]
+        for indice, valor in valores[malos].items():
+            celda = _celda(df, columna, indice, filas_encabezado)
+            errores.append(f"Hoja '{hoja}', celda {celda} ({columna}): '{valor}' no es {esperado}")
+        df[columna] = convertidos
+
+def _revisar(errores, archivo):
+    if errores:
+        lista = "\n".join(f"- {e}" for e in errores[:15])
+        resto = f"\n- … y {len(errores) - 15} más" if len(errores) > 15 else ""
+        raise ValueError(f"Corrija estas celdas de {archivo} y vuelva a subirlo:\n{lista}{resto}")
+
 def leer_archivo_materiales_datanest(archivo):
     
     hojas = {
@@ -146,7 +181,16 @@ def leer_archivo_materiales_datanest(archivo):
         hojas,
         doble_header=['BD-HORZ', 'BD-AMB']
     )
-    return {nombre: limpiar_espacios(df) for nombre, df in resultados.items()}
+    resultados = {nombre: limpiar_espacios(df) for nombre, df in resultados.items()}
+
+    errores = []
+    for hoja, nombre in hojas.items():
+        df = resultados[nombre]
+        meses = [c for c in df.columns if re.fullmatch(r'\d{4}-\d{2}', str(c))]
+        _convertir(df, hoja, meses, 'número', 2, errores)
+        _convertir(df, hoja, ['Código Material'], 'código', 2, errores)
+    _revisar(errores, 'la Base Datanest')
+    return resultados
 
 def leer_archivo_materiales(archivo):
     
@@ -166,4 +210,12 @@ def leer_archivo_materiales(archivo):
     # "TOP, A" -> "TOP,A": el cluster se separa por comas para calcular el COK
     df_mat = resultados['df_materiales']
     df_mat['cluster'] = df_mat['cluster'].str.replace(r'\s*,\s*', ',', regex=True)
+
+    errores = []
+    for hoja, nombre in [('Materiales - HOR', 'df_cuota_hor'), ('Materiales - AMB', 'df_cuota_amb')]:
+        _convertir(resultados[nombre], hoja, ['Codigo'], 'código', 1, errores)
+        _convertir(resultados[nombre], hoja, ['Entregado'], 'número', 1, errores)
+    _convertir(df_mat, 'Material - Periodo', ['Código Material'], 'código', 1, errores)
+    _convertir(df_mat, 'Material - Periodo', ['Fecha Inicio', 'Fecha Fin'], 'fecha', 1, errores)
+    _revisar(errores, 'Materiales')
     return resultados
